@@ -989,6 +989,7 @@ class DPSOverlay:
             if self.current_stage and self.current_stage.boss_name and not self.current_stage.boss_defeated:
                 self.current_stage.boss_defeated = True
                 self.current_stage.last_event_time = now
+                self.current_boss_target = None
                 self._notify_missed_tokens(self.current_stage)
             return
         if LOBBY_RE.search(line):
@@ -1026,8 +1027,11 @@ class DPSOverlay:
         m = OWNERSHIP_RE.search(line)
         if m:
             enemy_name, new_owner = m.group(1).strip(), m.group(2).strip()
-            # 雑魚は無視し、現在のステージのボスに対する所有権移動だけを見る
-            if self.current_stage and enemy_name == self.current_stage.boss_name:
+            # 雑魚は無視し、現在のステージのボスに対する所有権移動だけを見る。
+            # 撃破するとボスの所有権がインスタンスマスターへ戻るため、撃破後は
+            # 見ない。見ているとマスターだけが毎回狙われたことになってしまう。
+            if (self.current_stage and enemy_name == self.current_stage.boss_name
+                    and not self.current_stage.boss_defeated):
                 was_targeted = self.current_boss_target == self.player_name
                 self.current_boss_target = new_owner
                 is_targeted = self.current_boss_target == self.player_name
