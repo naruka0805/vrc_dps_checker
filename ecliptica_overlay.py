@@ -154,6 +154,9 @@ SESSION_ID_RE = re.compile(r"ECLIPTICA (?:MASTER Setting|saving|loaded) SESSION 
 # ただしボス戦への突入時にも保存が走るため、探索中の分から1件差し引く。
 TOKEN_SPAWN_RE = re.compile(r"spawn token,")
 TOKEN_PICKUP_RE = re.compile(r"ECLIPTICA saving SESSION ID")
+# ステージ終了時、ボスも雑魚もまとめてインスタンスマスターへ所有権が戻る。
+# この片付けは必ずセッション保存と同じ秒に起きる（実測: 片付け0秒 / 通常の交代は最短4秒）
+OWNERSHIP_CLEANUP_WINDOW_SECONDS = 1.5
 # ボス撃破時、ゲーム自身が出す「本当にそのボスに与えた合計ダメージ」の答え合わせ用
 BOSS_DEAD_RE = re.compile(r"Boss \S+ dead, personal damage dealt:")
 STRIKE_DMG_RE = re.compile(r"(?<!NON-)STRIKE DMG: (\d+)")
@@ -720,6 +723,7 @@ class DPSOverlay:
         self.in_lobby = False
         # Ecliptica以外のワールドでは送らない。Joiningで falseに戻す
         self.in_ecliptica = False
+        self._last_session_save_at = 0.0
         self.current_boss_target = None  # 現在ボスのownershipを持っている（＝狙われている）プレイヤー名
         self._pending_strike_dmg = None
         self._pending_token_spawns = 0  # 次のステージに湧いたトークン数の受け皿
@@ -967,6 +971,8 @@ class DPSOverlay:
             self.current_boss_target = None
             return
         if TOKEN_PICKUP_RE.search(line):
+            # 直後の所有権移動が片付けかどうかの判定に使う
+            self._last_session_save_at = now
             # 探索中とボス戦中で扱いが違うので分けて数える
             if self.current_stage:
                 if self.current_stage.token_collected is None:
@@ -1027,9 +1033,11 @@ class DPSOverlay:
         m = OWNERSHIP_RE.search(line)
         if m:
             enemy_name, new_owner = m.group(1).strip(), m.group(2).strip()
-            # 雑魚は無視し、現在のステージのボスに対する所有権移動だけを見る。
-            # 撃破するとボスの所有権がインスタンスマスターへ戻るため、撃破後は
-            # 見ない。見ているとマスターだけが毎回狙われたことになってしまう。
+            # ステージ終了時の片付けでマスターへ戻る分は狙われたとみなさない。
+            # 第2形態には撃破ログが出ないので、撃破済みかどうかでは判別できない
+            if now - self._last_session_save_at <= OWNERSHIP_CLEANUP_WINDOW_SECONDS:
+                return
+            # 雑魚は無視し、現在のステージのボスに対する所有権移動だけを見る
             if (self.current_stage and enemy_name == self.current_stage.boss_name
                     and not self.current_stage.boss_defeated):
                 was_targeted = self.current_boss_target == self.player_name
